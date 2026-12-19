@@ -426,7 +426,7 @@ class Editor {
     if (Menu.key(e)) return;
     const s = this.sel(), cmd = e.metaKey || e.ctrlKey;
     if (!s || e.isComposing) return;
-    if (e.key === 'Tab') {
+    if (e.key === 'Tab' && !cmd) {
       e.preventDefault();
       if (s.blocks.some(b => LIST[b.dataset.type])) { this.snap(); this.indent(s.blocks, e.shiftKey ? -1 : 1); this.done(); }
     } else if (e.key === 'Enter' && cmd) {

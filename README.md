@@ -1,6 +1,6 @@
 # Zettel
 
-Kleines Notiztool für den Mac: ein Fenster, mehrere Felder, sofort lostippen.
+Kleines Notiztool für den Mac: Zettel, die frei auf einem Block schweben. Aufmachen, lostippen.
 
 ## Installieren
 
@@ -12,13 +12,14 @@ Braucht nur die Xcode-Werkzeuge (`swiftc`) und macOS 15 oder neuer. Ohne `--inst
 
 ## Bedienen
 
-Jedes Feld hat eine Überschrift und darunter Blöcke. Links steht der Verlauf.
+Ein **Block** ist ein Tab oben, darauf liegen beliebig viele **Zettel**. Jeder Zettel hat eine Überschrift und darunter Text und Listen. Ein Block heißt wie sein ältester Zettel.
 
-- **Felder anordnen:** Feld oben an der Leiste anfassen und an den Rand eines anderen Felds ziehen (links, rechts, oben, unten). In der Mitte loslassen tauscht die beiden. Ganz am Fensterrand geht es über die volle Höhe oder Breite.
-- **Notiz dazuholen:** aus dem Verlauf ins Fenster ziehen.
-- **Größe ändern:** Trennlinie ziehen, Doppelklick macht beide gleich groß.
+- **Zettel verschieben:** oben anfassen und ziehen. Die anderen rücken sofort dorthin, wo sie beim Loslassen liegen. Ganz am Rand geht es über die volle Höhe oder Breite, auf einem Tab wandert der Zettel in diesen Block. Esc bricht ab.
+- **Zettel anlegen:** ⌘N, oder mit der Maus kurz am Rand eines Zettels bleiben und auf das Plus klicken.
+- **Größe ändern:** die Fuge zwischen zwei Zetteln ziehen.
+- **Verlauf:** links stehen alle Zettel, umrahmt sind die, die zusammen auf einem Block liegen. Ein Klick öffnet den Block wieder, Ziehen legt den Zettel auf den aktuellen Block.
 
-| Block | am Zeilenanfang tippen | Menü | Kürzel |
+| Absatz | am Zeilenanfang tippen | Menü | Kürzel |
 | --- | --- | --- | --- |
 | To-Do-Liste | `[]` + Leertaste | `/to` | ⌥⌘4 |
 | Stichpunkte | `-` + Leertaste | `/sti` | ⌥⌘5 |
@@ -28,9 +29,10 @@ Jedes Feld hat eine Überschrift und darunter Blöcke. Links steht der Verlauf.
 
 | Kürzel (Cmd) | | auch mit Strg |
 | --- | --- | --- |
-| ⌘N | neue Notiz im gleichen Feld | ja |
-| ⇧⌘N | neues Feld daneben | ja |
-| ⌘W | Feld schließen | ja |
+| ⌘N | neuer Zettel auf diesem Block | ja |
+| ⇧⌘N | neuer Block | ja |
+| ⌘W, ⇧⌘W | Zettel schließen, Block schließen | ja |
+| ⌘1 bis ⌘9, ⌃Tab | Block wechseln | ja |
 | ⌘B, ⌘I, ⌘U, ⇧⌘S | fett, kursiv, unterstrichen, durchgestrichen | ja |
 | ⇧⌘H | markieren | ja |
 | ⌘Z, ⇧⌘Z | widerrufen, wiederholen | ja |
@@ -40,12 +42,12 @@ Jedes Feld hat eine Überschrift und darunter Blöcke. Links steht der Verlauf.
 
 ## Daten
 
-Alles bleibt auf dem Mac: eine JSON-Datei pro Notiz in `~/Library/Application Support/Zettel/notes`. Gelöschte Notizen landen im Papierkorb.
+Alles bleibt auf dem Mac: eine JSON-Datei pro Zettel in `~/Library/Application Support/Zettel/notes`, die Blöcke in `state.json` daneben. Gelöschte Zettel landen im Papierkorb.
 
 ## Aufbau
 
 - `main.swift`: Fenster, Menü, Dateien
-- `web/editor.js`: Blockeditor
-- `web/layout.js`: Anordnung der Felder
-- `web/app.js`: Felder, Verlauf, Kürzel
+- `web/editor.js`: Texteditor eines Zettels
+- `web/layout.js`: Anordnung der Zettel
+- `web/app.js`: Zettel, Blöcke, Ziehen, Verlauf, Kürzel
 - `VERSION`: Versionsnummer, zugleich Commit-Nachricht (`vX.X.X`)

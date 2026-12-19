@@ -6,6 +6,8 @@ import WebKit
 final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     private var window: NSWindow!
     private var web: WKWebView!
+    /// Freie Abschnitte der oberen Leiste (x von/bis), von der Oberfläche gemeldet
+    private var zones: [[Double]] = []
 
     private let folder: URL = {
         if let path = ProcessInfo.processInfo.environment["ZETTEL_DATA"] { return URL(fileURLWithPath: path) }
@@ -35,7 +37,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.titlebarAppearsTransparent = true
         window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false
-        window.backgroundColor = .textBackgroundColor
+        window.backgroundColor = .windowBackgroundColor
         window.minSize = NSSize(width: 420, height: 300)
         window.delegate = self
         hideTitlebar()
@@ -87,9 +89,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] e in
             if e.type == .leftMouseDown { return self?.dragWindow(e) == true ? nil : e }
             let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard mods.contains(.control), !mods.contains(.command), !mods.contains(.option),
-                  let key = e.charactersIgnoringModifiers, key.count == 1,
-                  (mods.contains(.shift) ? "nzvsh" : "wnbiuzycvxa").contains(key.lowercased()) else { return e }
+            guard mods.contains(.control), !mods.contains(.command), !mods.contains(.option) else { return e }
+            if e.keyCode == 48 {   // Strg+Tab wechselt den Block, egal wo der Cursor steht
+                self?.command(mods.contains(.shift) ? "prevPad" : "nextPad")
+                return nil
+            }
+            guard let key = e.charactersIgnoringModifiers, key.count == 1,
+                  (mods.contains(.shift) ? "nwzvsh" : "wnbiuzycvxa").contains(key.lowercased()) else { return e }
             var flags = e.modifierFlags
             flags.remove(.control)
             flags.insert(.command)
@@ -100,13 +106,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
     }
 
-    /// Obere Leiste (38 px, ohne die Knöpfe links und rechts): ziehen verschiebt, Doppelklick zoomt.
+    /// Freie Stellen der oberen Leiste (40 px): ziehen verschiebt das Fenster, Doppelklick zoomt.
     private func dragWindow(_ e: NSEvent) -> Bool {
         guard e.window === window, !window.styleMask.contains(.fullScreen) else { return false }
         let p = web.convert(e.locationInWindow, from: nil)
         let fromTop = web.isFlipped ? p.y : web.bounds.height - p.y
         // die obersten 4 px gehören dem Ändern der Fenstergröße
-        guard fromTop > 4, fromTop < 38, p.x > 44, p.x < web.bounds.width - 44 else { return false }
+        guard fromTop > 4, fromTop < 40, zones.contains(where: { $0.count == 2 && p.x >= $0[0] && p.x <= $0[1] }) else { return false }
         if e.clickCount == 2 { window.performZoom(nil) } else { window.performDrag(with: e) }
         return true
     }
@@ -132,6 +138,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             case "trash":
                 let f = try file(m["id"])
                 if FileManager.default.fileExists(atPath: f.path) { try FileManager.default.trashItem(at: f, resultingItemURL: nil) }
+                replyHandler(true, nil)
+            case "zones":
+                zones = m["zones"] as? [[Double]] ?? []
                 replyHandler(true, nil)
             case "close":
                 window.close()
@@ -170,9 +179,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     @objc private func run(_ item: NSMenuItem) {
         guard let cmd = item.representedObject as? String else { return }
         if !window.isVisible {
-            show()
-            if cmd != "newPane" { return }   // ein leeres Feld wartet schon
+            return show()   // ein leerer Zettel wartet schon
         }
+        command(cmd)
+    }
+
+    private func command(_ cmd: String) {
         web.callAsyncJavaScript("window.zettel.cmd(c)", arguments: ["c": cmd], in: nil, in: .page) { _ in }
     }
 
@@ -206,9 +218,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             sys("Andere ausblenden", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(),
             sys("Zettel beenden", #selector(NSApplication.terminate(_:)), "q")])
         menu("Ablage", [
-            js("Neue Notiz", "newNote", "n"),
-            js("Neues Feld", "newPane", "n", [.command, .shift]), line(),
-            js("Feld schließen", "closePane", "w")])
+            js("Neuer Zettel", "newZettel", "n"),
+            js("Neuer Block", "newPad", "n", [.command, .shift]), line(),
+            js("Zettel schließen", "closePane", "w"),
+            js("Block schließen", "closePad", "w", [.command, .shift])])
         menu("Bearbeiten", [
             js("Widerrufen", "undo", "z"),
             js("Wiederholen", "redo", "z", [.command, .shift]), line(),
@@ -228,7 +241,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             js("Aufzählung", "number", "6", [.command, .option]),
             js("Hervorhebung", "callout", "7", [.command, .option])])
         menu("Darstellung", [
-            js("Seitenleiste ein-/ausblenden", "sidebar", "s", [.command, .option]),
+            js("Seitenleiste ein-/ausblenden", "sidebar", "s", [.command, .option]), line(),
+            js("Nächster Block", "nextPad", ""),
+            js("Voriger Block", "prevPad", ""), line(),
             sys("Vollbild", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
         menu("Fenster", [
             sys("Im Dock ablegen", #selector(NSWindow.performMiniaturize(_:)), "m"),

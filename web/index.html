@@ -8,17 +8,22 @@
 </head>
 <body>
 <aside id="sidebar">
-  <div class="strip"></div>
-  <button id="new" type="button">Neue Notiz</button>
+  <div class="strip"><div class="free"></div></div>
   <nav id="list" aria-label="Verlauf"></nav>
 </aside>
 <main>
-  <div class="strip">
+  <div class="strip" id="top">
+    <div id="tabs" role="tablist" aria-label="Blöcke"></div>
+    <button id="newpad" type="button" class="icon" title="Neuer Block (⇧⌘N)" aria-label="Neuer Block"><svg viewBox="0 0 20 20"><path d="M10 5v10M5 10h10"/></svg></button>
+    <div class="free"></div>
     <button id="mark" type="button" class="icon" title="Markieren (⇧⌘H)" aria-label="Markieren" aria-pressed="false">
       <svg viewBox="0 0 20 20"><path class="ink" d="M3 17.5h14"/><path d="M6.5 11.5 12.6 4.4a1.4 1.4 0 0 1 2-.1l1.3 1.1a1.4 1.4 0 0 1 .1 2L10 14.5H6.5z"/></svg>
     </button>
   </div>
-  <div id="work"></div>
+  <div id="work">
+    <div id="slot" hidden></div>
+    <button id="plus" type="button" tabindex="-1" title="Zettel hier anlegen" aria-label="Zettel hier anlegen"><svg viewBox="0 0 14 14"><path d="M7 2.5v9M2.5 7h9"/></svg></button>
+  </div>
 </main>
 <button id="toggle" type="button" class="icon" title="Seitenleiste (⌥⌘S)" aria-label="Seitenleiste ein- oder ausblenden">
   <svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2.5"/><path d="M8 4v12"/></svg>

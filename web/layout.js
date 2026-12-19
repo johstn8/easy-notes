@@ -1,96 +1,80 @@
 'use strict';
-// Anordnung der Felder als Baum. Blatt: {pane}, Teilung: {dir:'row'|'col', kids, sizes}. sizes ergeben zusammen 1.
+// Anordnung der Zettel eines Blocks als Baum.
+// Blatt: {pane}, Teilung: {dir:'row'|'col', kids, sizes}. sizes ergeben zusammen 1.
+// Alle Funktionen geben einen neuen Baum zurück, damit man Anordnungen gefahrlos ausprobieren kann.
 const Layout = {
-  tree: null,
+  leaves(n) { return !n ? [] : n.kids ? n.kids.flatMap(k => this.leaves(k)) : [n]; },
+  ids(n) { return this.leaves(n).map(l => l.pane); },
+  map(n, f) { return !n ? null : n.kids ? { dir: n.dir, sizes: [...n.sizes], kids: n.kids.map(k => this.map(k, f)) } : f(n); },
+  shape(n) { return !n ? '' : n.kids ? n.dir + '(' + n.kids.map(k => this.shape(k)).join() + ')' : n.pane; },
+  dirOf: side => side === 'left' || side === 'right' ? 'row' : 'col',
 
-  leaves(n = this.tree) { return !n ? [] : n.pane ? [n.pane] : n.kids.flatMap(k => this.leaves(k)); },
-
-  parent(id, n = this.tree) {
-    if (!n || n.pane) return null;
-    for (const [i, k] of n.kids.entries()) {
-      if (k.pane === id) return { node: n, i };
-      const hit = this.parent(id, k);
-      if (hit) return hit;
-    }
-    return null;
+  // Neues Kind an Stelle i: alle machen gleichmäßig Platz.
+  squeeze(node, i, leaf) {
+    const f = 1 / (node.kids.length + 1);
+    node.sizes = node.sizes.map(s => s * (1 - f));
+    node.kids.splice(i, 0, leaf);
+    node.sizes.splice(i, 0, f);
   },
 
-  // Neues Blatt neben `target` (ein Feld) oder, ohne target, an den Rand der ganzen Fläche.
-  insert(leaf, side, target) {
-    const dir = side === 'left' || side === 'right' ? 'row' : 'col';
-    const first = side === 'left' || side === 'top';
-    if (!this.tree) { this.tree = leaf; return; }
+  // Blatt neben `target` (ein Zettel) oder, ohne target, an den Rand des ganzen Blocks.
+  add(tree, leaf, side, target) {
+    if (!tree) return leaf;
+    const t = this.map(tree, l => ({ ...l })), dir = this.dirOf(side), first = side === 'left' || side === 'top';
+    const pair = old => ({ dir, kids: first ? [leaf, old] : [old, leaf], sizes: [.5, .5] });
     if (!target) {
-      const t = this.tree;
-      if (t.dir === dir) {
-        const f = 1 / (t.kids.length + 1);
-        t.sizes = t.sizes.map(s => s * (1 - f));
-        t.kids.splice(first ? 0 : t.kids.length, 0, leaf);
-        t.sizes.splice(first ? 0 : t.sizes.length, 0, f);
-      } else this.tree = { dir, kids: first ? [leaf, t] : [t, leaf], sizes: [.5, .5] };
-      return;
+      if (t.dir !== dir) return pair(t);
+      this.squeeze(t, first ? 0 : t.kids.length, leaf);
+      return t;
     }
-    const p = this.parent(target);
-    if (p && p.node.dir === dir) {
-      const half = p.node.sizes[p.i] / 2;
-      p.node.sizes[p.i] = half;
-      p.node.kids.splice(first ? p.i : p.i + 1, 0, leaf);
-      p.node.sizes.splice(p.i, 0, half);
-    } else {
-      const old = { pane: target };
-      const n = { dir, kids: first ? [leaf, old] : [old, leaf], sizes: [.5, .5] };
-      if (p) p.node.kids[p.i] = n; else this.tree = n;
-    }
+    const walk = n => {
+      if (!n.kids) return n.pane === target ? pair(n) : n;
+      const i = n.kids.findIndex(k => k.pane === target);
+      if (i >= 0 && n.dir === dir) this.squeeze(n, first ? i : i + 1, leaf);
+      else n.kids = n.kids.map(walk);
+      return n;
+    };
+    return walk(t);
   },
 
-  remove(id) {
-    const p = this.parent(id);
-    if (!p) { this.tree = null; return; }
-    const { node, i } = p;
-    node.kids.splice(i, 1);
-    node.sizes.splice(i, 1);
-    const sum = node.sizes.reduce((a, b) => a + b, 0);
-    node.sizes = node.sizes.map(s => s / sum);
-    this.tree = this.tidy(this.tree);
-  },
-
-  // Teilungen mit nur einem Kind auflösen, gleich gerichtete zusammenlegen.
-  tidy(n) {
-    if (n.pane) return n;
+  // Entfernen; Teilungen mit einem Kind lösen sich auf, gleich gerichtete verschmelzen.
+  drop(tree, test) {
+    if (!tree) return null;
+    if (!tree.kids) return test(tree) ? null : { ...tree };
     const kids = [], sizes = [];
-    n.kids.forEach((k, i) => {
-      k = this.tidy(k);
-      if (k.dir === n.dir) k.kids.forEach((g, j) => { kids.push(g); sizes.push(n.sizes[i] * k.sizes[j]); });
-      else { kids.push(k); sizes.push(n.sizes[i]); }
+    tree.kids.forEach((k, i) => {
+      k = this.drop(k, test);
+      if (!k) return;
+      if (k.dir === tree.dir) k.kids.forEach((g, j) => { kids.push(g); sizes.push(tree.sizes[i] * k.sizes[j]); });
+      else { kids.push(k); sizes.push(tree.sizes[i]); }
     });
-    return kids.length === 1 ? kids[0] : { dir: n.dir, kids, sizes };
+    if (kids.length < 2) return kids[0] || null;
+    const sum = sizes.reduce((a, b) => a + b, 0);
+    return { dir: tree.dir, kids, sizes: sizes.map(s => s / sum) };
   },
 
-  swap(a, b) {
-    const set = (n, f) => { if (n.pane) n.pane = f(n.pane); else n.kids.forEach(k => set(k, f)); };
-    set(this.tree, id => id === a ? b : id === b ? a : id);
-  },
-
-  // Rechtecke in Prozent: onPane(id, rect), onDivider(node, i, rect)
-  measure(onPane, onDivider, n = this.tree, r = { x: 0, y: 0, w: 100, h: 100 }) {
-    if (!n) return;
-    if (n.pane) { onPane(n.pane, r); return; }
-    let at = 0;
-    n.kids.forEach((k, i) => {
-      const s = n.sizes[i];
-      const c = n.dir === 'row'
-        ? { x: r.x + r.w * at, y: r.y, w: r.w * s, h: r.h }
-        : { x: r.x, y: r.y + r.h * at, w: r.w, h: r.h * s };
-      this.measure(onPane, onDivider, k, c);
-      if (i) onDivider(n, i, c, r);
-      at += s;
-    });
+  // Rechtecke in Pixeln: rects (Zettel-id -> {x,y,w,h}) und gaps (Fugen zwischen zwei Nachbarn)
+  measure(tree, box, gap) {
+    const rects = new Map(), gaps = [];
+    const walk = (n, r) => {
+      if (!n.kids) { rects.set(n.pane, r); return; }
+      const row = n.dir === 'row', room = (row ? r.w : r.h) - gap * (n.kids.length - 1);
+      let at = row ? r.x : r.y;
+      n.kids.forEach((k, i) => {
+        const s = room * n.sizes[i];
+        if (i) gaps.push(row ? { node: n, i, room, x: at - gap, y: r.y, w: gap, h: r.h } : { node: n, i, room, x: r.x, y: at - gap, w: r.w, h: gap });
+        walk(k, row ? { x: at, y: r.y, w: s, h: r.h } : { x: r.x, y: at, w: r.w, h: s });
+        at += s + gap;
+      });
+    };
+    if (tree) walk(tree, box);
+    return { rects, gaps };
   },
 
   // Kleinste sinnvolle Größe in Pixeln entlang einer Richtung
-  min(n, dir) {
-    if (n.pane) return dir === 'row' ? 160 : 100;
-    const m = n.kids.map(k => this.min(k, dir));
-    return n.dir === dir ? m.reduce((a, b) => a + b, 0) : Math.max(...m);
+  min(n, dir, gap) {
+    if (!n.kids) return dir === 'row' ? 160 : 90;
+    const m = n.kids.map(k => this.min(k, dir, gap));
+    return n.dir === dir ? m.reduce((a, b) => a + b, 0) + gap * (m.length - 1) : Math.max(...m);
   },
 };
