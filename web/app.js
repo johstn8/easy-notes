@@ -9,7 +9,7 @@ const ICON = {
 };
 
 // ---- Speicher: in der App Dateien über Swift, im Browser (zum Testen) localStorage ----
-const bridge = window.webkit?.messageHandlers?.zettel;
+const bridge = window.webkit?.messageHandlers?.easynotes;
 const send = (op, more) => bridge ? bridge.postMessage({ op, ...more }) : local(op, more);
 async function local(op, { id, json } = {}) {
   if (op === 'load') return { notes: Object.keys(localStorage).filter(k => k.startsWith('note:')).map(k => localStorage[k]), state: localStorage.state || '' };
@@ -83,11 +83,11 @@ class Pane {
     this.fit();
   }
   fit() { if (!FITS) { this.title.style.height = 'auto'; this.title.style.height = this.title.scrollHeight + 'px'; } }
-  place(r, dx = 0, dy = 0) {
-    const s = this.root.style;
-    s.translate = `${r.x + dx}px ${r.y + dy}px`;
-    s.width = r.w + 'px'; s.height = r.h + 'px';
+  place(r) {
+    this.frame(r);
+    this.scroll.style.width = r.w - 2 + 'px'; // der Text bricht nur einmal um, nicht in jedem Bild der Bewegung
   }
+  frame({ x, y, w, h }) { Object.assign(this.root.style, { translate: `${x}px ${y}px`, width: w + 'px', height: h + 'px' }); }
   focusTitle() { this.title.focus(); this.title.setSelectionRange(this.title.value.length, this.title.value.length); }
   focus() {
     if (this.root.contains(document.activeElement)) return;
@@ -361,7 +361,8 @@ function dragTab(e, id) {
 }
 // Freie Stellen der oberen Leiste an Swift melden: dort lässt sich das Fenster verschieben.
 function sendZones() {
-  send('zones', { zones: [...document.querySelectorAll('.free')].map(f => f.getBoundingClientRect()).filter(r => r.right > 44 && r.width).map(r => [Math.max(44, r.left), r.right]) });
+  const from = $('toggle').getBoundingClientRect().right + 6;
+  send('zones', { zones: [...document.querySelectorAll('.free')].map(f => f.getBoundingClientRect()).filter(r => r.right > from && r.width).map(r => [Math.max(from, r.left), r.right]) });
 }
 
 // ---- Maus verfolgen, bis sie losgelassen wird (Esc bricht ab) ----
@@ -380,12 +381,13 @@ function track(move, up) {
 }
 
 // ---- Zettel ziehen ----
-// Der Zettel löst sich von der Fläche und folgt der Maus, die anderen rücken sofort dahin, wo sie beim Loslassen lägen.
+// Der Zettel löst sich von der Fläche und folgt der Maus, die übrigen füllen den Platz. Erst wo man ihn woanders ansetzt,
+// rücken sie auseinander, und zwar genau dahin, wo sie beim Loslassen liegen.
 function dragZettel(e, { pane, note }) {
   if (e.button) return;
   if (note && paneOf(note)?.pad === pad) pane = paneOf(note);
   const x0 = e.clientX, y0 = e.clientY, home = pad.tree, id = pane ? pane.id : 'neu';
-  let on = false, base, still, aim = null, plan = null, over = null, ghost, grab, work, sc;
+  let on = false, away = !pane, base, still, old, aim = null, plan, over = null, ghost, grab, work, sc;
 
   const start = () => {
     on = true;
@@ -396,7 +398,7 @@ function dragZettel(e, { pane, note }) {
     base = pane ? Layout.drop(home, l => l.pane === id) : !home.kids && isBlank(active.note) && !active.dirty ? null : home;
     still = Layout.measure(base, box(), GAP).rects;
     if (pane) {
-      const r = geo.rects.get(id);
+      const r = old = geo.rects.get(id);
       grab = note ? [r.w / 2, 14] : [x0 - work.left - r.x, y0 - work.top - r.y];
       sc = Math.min(1, 300 / r.w, 240 / r.h);
       pane.root.style.transformOrigin = `${grab[0]}px ${grab[1]}px`;
@@ -410,7 +412,7 @@ function dragZettel(e, { pane, note }) {
   const target = (x, y) => {
     const px = x - work.left, py = y - work.top;
     if (px < 0 || py < 0 || px > work.width || py > work.height) return null;
-    if (!base) return { key: 'allein' };
+    if (!base) return pane ? null : { key: 'allein' };
     const pick = (o, keep) => Object.entries(o).map(([k, v]) => [k, k === keep ? v - .06 : v]).sort((a, b) => a[1] - b[1])[0];
     if (base.kids) { // ganz am Rand: über die volle Höhe bzw. Breite
       const [side, d] = pick({ left: px, right: work.width - px, top: py, bottom: work.height - py });
@@ -425,13 +427,12 @@ function dragZettel(e, { pane, note }) {
     const [side] = pick({ left: (px - r.x) / r.w, right: (r.x + r.w - px) / r.w, top: (py - r.y) / r.h, bottom: (r.y + r.h - py) / r.h }, aim?.target === k && aim.side);
     return { side, target: k, key: side + k };
   };
+  const withIt = at => {
+    const t = Layout.add(base, { pane: id }, at.side, at.target);
+    return Layout.shape(t) === Layout.shape(home) ? home : t; // alter Platz, alte Größen
+  };
   const preview = () => {
-    if (over) plan = base;
-    else if (!aim) plan = pane ? home : base;
-    else {
-      plan = Layout.add(base, { pane: id }, aim.side, aim.target);
-      if (Layout.shape(plan) === Layout.shape(home)) plan = home; // alter Platz, alte Größen
-    }
+    plan = aim ? withIt(aim) : base;
     const { rects } = arrange({ tree: plan, except: id });
     const r = rects.get(id), slot = $('slot');
     slot.hidden = !r;
@@ -447,8 +448,14 @@ function dragZettel(e, { pane, note }) {
     const at = document.elementFromPoint(ev.clientX, ev.clientY);
     let tab = at?.closest('.tab, #newpad') || null;
     if (tab?.dataset.pad === pad.id || (tab?.id === 'newpad' && pane && !base)) tab = null;
-    const next = tab ? null : target(ev.clientX, ev.clientY);
-    if (tab === over && next?.key === aim?.key && plan !== null) return;
+    let next = tab ? null : target(ev.clientX, ev.clientY);
+    // Über seinem alten Platz geht keine Lücke auf, solange der Zettel noch nirgends sonst angesetzt war.
+    if (next && !away) {
+      const x = ev.clientX - work.left, y = ev.clientY - work.top;
+      away = (x < old.x || x > old.x + old.w || y < old.y || y > old.y + old.h) && withIt(next) !== home;
+      if (!away) next = null;
+    }
+    if (tab === over && next?.key === aim?.key && plan !== undefined) return;
     over?.classList.remove('over'); tab?.classList.add('over');
     over = tab; aim = next;
     preview();
@@ -510,6 +517,7 @@ function toPad(id, pane, note) {
 }
 
 // ---- Ränder: Zettel rücken beiseite und zeigen ein Plus, an Fugen lässt sich die Größe ziehen ----
+const LANE = 40; // so breit wird eine Gasse: genug Luft um das Plus
 let lane = null, laneTimer = 0;
 function spotAt(x, y) {
   for (const g of geo.gaps) if (x >= g.x - 1 && x <= g.x + g.w + 1 && y >= g.y - 1 && y <= g.y + g.h + 1) return { gap: g, key: 'g' + g.x + '/' + g.y };
@@ -524,29 +532,33 @@ function spotAt(x, y) {
 }
 // Bleibt offen, solange die Maus in der aufgeschobenen Gasse ist
 function inLane(x, y) {
-  const m = 9;
+  const m = (LANE - GAP) / 2 + 1, e = LANE - GAP;
   if (lane.gap) { const g = lane.gap, row = g.node.dir === 'row'; return x >= g.x - (row ? m : 0) && x <= g.x + g.w + (row ? m : 0) && y >= g.y - (row ? 0 : m) && y <= g.y + g.h + (row ? 0 : m); }
   const r = lane.rect, s = lane.side;
-  if (s === 'left') return x < r.x + GAP && y >= r.y && y <= r.y + r.h;
-  if (s === 'right') return x > r.x + r.w - GAP && x < r.x + r.w + GAP + 1 && y >= r.y && y <= r.y + r.h;
-  if (s === 'top') return y < r.y + GAP && x >= r.x && x <= r.x + r.w;
-  return y > r.y + r.h - GAP && y < r.y + r.h + GAP + 1 && x >= r.x && x <= r.x + r.w;
+  if (s === 'left') return x < r.x + e && y >= r.y && y <= r.y + r.h;
+  if (s === 'right') return x > r.x + r.w - e && x < r.x + r.w + GAP + 1 && y >= r.y && y <= r.y + r.h;
+  if (s === 'top') return y < r.y + e && x >= r.x && x <= r.x + r.w;
+  return y > r.y + r.h - e && y < r.y + r.h + GAP + 1 && x >= r.x && x <= r.x + r.w;
 }
 function openLane(spot, x, y) {
   lane = spot;
   const mid = (v, a, len) => Math.min(a + len - 18, Math.max(a + 18, v));
   let cx, cy;
-  const push = (ids, dx, dy) => { for (const id of ids) panes.get(id).place(geo.rects.get(id), dx, dy); };
+  // Der Zettel weicht an dieser Seite zurück, alle anderen Seiten bleiben liegen.
+  const recede = (id, side, by) => {
+    const { x, y, w, h } = geo.rects.get(id);
+    panes.get(id).frame({ left: { x: x + by, y, w: w - by, h }, right: { x, y, w: w - by, h }, top: { x, y: y + by, w, h: h - by }, bottom: { x, y, w, h: h - by } }[side]);
+  };
   if (spot.gap) {
-    const g = spot.gap, row = g.node.dir === 'row', by = 8;
-    push(Layout.ids(g.node.kids[g.i - 1]), row ? -by : 0, row ? 0 : -by);
-    push(Layout.ids(g.node.kids[g.i]), row ? by : 0, row ? 0 : by);
+    const g = spot.gap, row = g.node.dir === 'row', by = (LANE - GAP) / 2, near = (a, b) => Math.abs(a - b) < 1;
+    for (const id of Layout.ids(g.node.kids[g.i - 1])) { const r = geo.rects.get(id); if (near(row ? r.x + r.w : r.y + r.h, row ? g.x : g.y)) recede(id, row ? 'right' : 'bottom', by); }
+    for (const id of Layout.ids(g.node.kids[g.i])) { const r = geo.rects.get(id); if (near(row ? r.x : r.y, row ? g.x + g.w : g.y + g.h)) recede(id, row ? 'left' : 'top', by); }
     cx = row ? g.x + g.w / 2 : mid(x, g.x, g.w); cy = row ? mid(y, g.y, g.h) : g.y + g.h / 2;
   } else {
-    const r = spot.rect, by = { left: [GAP, 0], right: [-GAP, 0], top: [0, GAP], bottom: [0, -GAP] }[spot.side];
-    push([spot.pane.id], ...by);
-    cx = { left: r.x, right: r.x + r.w }[spot.side] ?? mid(x, r.x, r.w);
-    cy = { top: r.y, bottom: r.y + r.h }[spot.side] ?? mid(y, r.y, r.h);
+    const r = spot.rect, off = LANE / 2 - GAP; // Mitte zwischen Fensterrand und zurückgewichenem Zettel
+    recede(spot.pane.id, spot.side, LANE - GAP);
+    cx = { left: r.x + off, right: r.x + r.w - off }[spot.side] ?? mid(x, r.x, r.w);
+    cy = { top: r.y + off, bottom: r.y + r.h - off }[spot.side] ?? mid(y, r.y, r.h);
   }
   $('plus').style.translate = `${cx - 11}px ${cy - 11}px`;
   $('plus').classList.add('on');
@@ -730,6 +742,7 @@ new ResizeObserver(() => { if (ready) { closeLane(); geo = arrange({ still: true
 // ---- Start ----
 (async () => {
   const data = await send('load');
+  document.body.classList.toggle('full', !!data.full);
   for (const s of data.notes) {
     try { const n = JSON.parse(s); if (n.id && Array.isArray(n.blocks)) notes.set(n.id, { title: '', ...n, saved: true }); } catch { /* kaputte Datei überspringen */ }
   }
@@ -752,4 +765,6 @@ new ResizeObserver(() => { if (ready) { closeLane(); geo = arrange({ still: true
   document.documentElement.dataset.ready = '';
 })();
 
-window.zettel = { cmd: c => commands[c]?.(), flush };
+// Im Vollbild blendet macOS die drei Knöpfe aus, dann rückt die obere Leiste nach links.
+function full(on) { document.body.classList.toggle('full', on); sendZones(); }
+window.easynotes = { cmd: c => commands[c]?.(), flush, full };

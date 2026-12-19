@@ -2,14 +2,15 @@
   color-scheme: light dark;
   --desk: #efeeea; --paper: #fff; --line: #e0dfda; --text: #2a2a28; --soft: #6b6a65; --faint: #a3a29c;
   --hover: #e3e2dd; --mark: #ffe98a; --call: #f5f2e7; --accent: #2f6fd6; --shadow: 0 1px 2px rgb(40 38 30 / .07);
-  --lift: 0 18px 44px rgb(40 38 30 / .22); --slot: rgb(40 38 30 / .06);
+  --lift: 0 18px 44px rgb(40 38 30 / .22);
   --glide: .28s cubic-bezier(.2, .85, .25, 1);
+  --lights: 74px; /* Platz für die drei Mac-Knöpfe */
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --desk: #131312; --paper: #20201f; --line: #30302d; --text: #e6e5e1; --soft: #a3a29b; --faint: #75746e;
     --hover: #2a2a28; --mark: #6b5a12; --call: #2d2c26; --accent: #6ea0f0; --shadow: none;
-    --lift: 0 18px 44px rgb(0 0 0 / .55); --slot: rgb(255 255 255 / .05);
+    --lift: 0 18px 44px rgb(0 0 0 / .55);
   }
 }
 *, ::before, ::after { box-sizing: border-box; margin: 0; }
@@ -23,12 +24,13 @@ svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColo
 /* Obere Leiste mit den Blöcken als Tabs */
 .strip { height: 40px; flex: none; display: flex; align-items: center; padding: 0 8px; }
 .free { flex: 1; min-width: 40px; align-self: stretch; }
-#sidebar .strip { padding-left: 44px; }
+body.full { --lights: 0px; }
+#sidebar .strip { padding-left: calc(var(--lights) + 44px); }
 #top { padding-left: 12px; gap: 2px; transition: padding-left .18s ease-out; }
-body.closed #top { padding-left: 44px; }
+body.closed #top { padding-left: calc(var(--lights) + 44px); }
 .icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 7px; color: var(--soft); }
 .icon:hover { background: var(--hover); color: var(--text); }
-#toggle { position: fixed; top: 6px; left: 8px; z-index: 5; }
+#toggle { position: fixed; top: 6px; left: calc(var(--lights) + 8px); z-index: 5; }
 #mark .ink { stroke: #f2c83a; stroke-width: 3.5; }
 #mark[aria-pressed=true] { background: var(--mark); color: var(--text); }
 #tabs { display: flex; gap: 2px; min-width: 0; }
@@ -79,13 +81,13 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .pane.active .x { color: var(--soft); }
 .x:hover { background: var(--hover); color: var(--text) !important; }
 .x svg { width: 13px; height: 13px; }
-.scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 0 26px; }
-@container (max-width: 280px) { .scroll { padding: 0 14px; } }
-.title { flex: none; display: block; width: 100%; max-width: 720px; margin: 0 auto; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; field-sizing: content; background: none; color: inherit; font: 650 18px/1.35 -apple-system, system-ui, sans-serif; }
+.scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 0 28px; }
+@container (max-width: 280px) { .scroll { padding: 0 16px; } }
+.title { flex: none; display: block; width: 100%; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; field-sizing: content; background: none; color: inherit; font: 650 18px/1.35 -apple-system, system-ui, sans-serif; }
 .title::placeholder { color: var(--faint); opacity: 1; }
-.ed { flex: 1 0 auto; width: 100%; max-width: 720px; margin: 5px auto 0; padding-bottom: 60px; outline: 0; cursor: text; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; caret-color: var(--text); }
-#slot { position: absolute; left: 0; top: 0; border-radius: 11px; background: var(--slot); transition: translate var(--glide), width var(--glide), height var(--glide); }
-#plus { position: absolute; left: 0; top: 0; z-index: 4; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--text); color: var(--desk); opacity: 0; scale: .6; pointer-events: none; transition: opacity .12s, scale .16s cubic-bezier(.2, .85, .25, 1); }
+.ed { flex: 1 0 auto; width: 100%; margin-top: 5px; padding-bottom: 60px; outline: 0; cursor: text; user-select: text; -webkit-user-select: text; overflow-wrap: anywhere; caret-color: var(--text); }
+#slot { position: absolute; left: 0; top: 0; border-radius: 11px; border: 1.5px dashed var(--faint); opacity: .55; transition: translate var(--glide), width var(--glide), height var(--glide); }
+#plus { position: absolute; left: 0; top: 0; z-index: 4; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: #000; color: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / .22); opacity: 0; scale: .6; pointer-events: none; transition: opacity .12s, scale .16s cubic-bezier(.2, .85, .25, 1); }
 #plus.on { opacity: 1; scale: 1; pointer-events: auto; }
 #plus svg { width: 12px; height: 12px; stroke-width: 1.8; }
 

@@ -10,9 +10,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     private var zones: [[Double]] = []
 
     private let folder: URL = {
-        if let path = ProcessInfo.processInfo.environment["ZETTEL_DATA"] { return URL(fileURLWithPath: path) }
+        if let path = ProcessInfo.processInfo.environment["EASYNOTES_DATA"] { return URL(fileURLWithPath: path) }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Zettel")
+            .appendingPathComponent("EasyNotes")
     }()
     private var notes: URL { folder.appendingPathComponent("notes") }
     private var state: URL { folder.appendingPathComponent("state.json") }
@@ -23,7 +23,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
 
         let config = WKWebViewConfiguration()
-        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "zettel")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "easynotes")
         config.writingToolsBehavior = .none   // kein Siri-Knopf über dem Text
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
@@ -32,7 +32,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Zettel"
+        window.title = "EasyNotes"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.tabbingMode = .disallowed
@@ -40,10 +40,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         window.backgroundColor = .windowBackgroundColor
         window.minSize = NSSize(width: 420, height: 300)
         window.delegate = self
-        hideTitlebar()
         window.contentView = web
+        keepOnlyButtons()
         window.center()
-        window.setFrameAutosaveName("Zettel")
+        window.setFrameAutosaveName("EasyNotes")
 
         buildMenu()
         watchEvents()
@@ -51,12 +51,37 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         show()
     }
 
-    /// Keine Ampel und keine unsichtbare Titelleiste, die Klicks auf die obere Leiste schluckt.
+    /// Von der Titelleiste bleiben nur die drei Knöpfe. Über die ganze Breite würde sie Klicks auf die Tabs schlucken.
     /// Verschoben wird das Fenster über die obere Leiste, siehe `dragWindow`.
-    private func hideTitlebar() {
-        window.standardWindowButton(.closeButton)?.superview?.superview?.isHidden = true
+    private func keepOnlyButtons() {
+        let all = buttons
+        guard all.count == 3, let bar = all[0].superview?.superview else { return }
+        spacing = all[1].frame.minX - all[0].frame.minX
+        for v in all + [bar] {
+            v.postsFrameChangedNotifications = true
+            NotificationCenter.default.addObserver(self, selector: #selector(placeButtons), name: NSView.frameDidChangeNotification, object: v)
+        }
+        placeButtons()
     }
-    func windowDidExitFullScreen(_ n: Notification) { hideTitlebar() }
+    private var spacing: CGFloat = 0
+    private var buttons: [NSButton] { [.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) } }
+    /// Knöpfe mittig in die 40 px hohe Leiste. macOS stellt bei Größenänderungen seine Maße wieder her, deshalb wird nachgezogen.
+    @objc private func placeButtons() {
+        guard !fullScreen, let bar = buttons.first?.superview?.superview, let frame = bar.superview else { return }
+        let area = NSRect(x: 0, y: frame.bounds.height - 40, width: 76, height: 40)
+        if bar.frame != area { bar.frame = area }
+        for (i, b) in buttons.enumerated() {
+            let at = NSPoint(x: 13 + CGFloat(i) * spacing, y: (40 - b.frame.height) / 2)
+            if b.frame.origin != at { b.setFrameOrigin(at) }
+        }
+    }
+    func windowDidResize(_ n: Notification) { placeButtons() }
+    private var fullScreen = false {
+        didSet { web.callAsyncJavaScript("window.easynotes?.full(f)", arguments: ["f": fullScreen], in: nil, in: .page) { _ in } }
+    }
+    func windowWillEnterFullScreen(_ n: Notification) { fullScreen = true }
+    func windowDidFailToEnterFullScreen(_ w: NSWindow) { fullScreen = false; placeButtons() }
+    func windowDidExitFullScreen(_ n: Notification) { fullScreen = false; placeButtons() }
 
     private func loadPage() {
         let dir = Bundle.main.resourceURL!.appendingPathComponent("web")
@@ -77,7 +102,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
         var done = false
         let finish = { if !done { done = true; app.reply(toApplicationShouldTerminate: true) } }
-        web.callAsyncJavaScript("await window.zettel?.flush()", in: nil, in: .page) { _ in finish() }
+        web.callAsyncJavaScript("await window.easynotes?.flush()", in: nil, in: .page) { _ in finish() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: finish)
         return .terminateLater
     }
@@ -128,7 +153,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
             case "load":
                 let files = try FileManager.default.contentsOfDirectory(at: notes, includingPropertiesForKeys: nil)
                 let all = files.filter { $0.pathExtension == "json" }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
-                replyHandler(["notes": all, "state": (try? String(contentsOf: state, encoding: .utf8)) ?? ""], nil)
+                replyHandler(["notes": all, "state": (try? String(contentsOf: state, encoding: .utf8)) ?? "", "full": fullScreen], nil)
             case "save":
                 try write(m["json"], to: try file(m["id"]))
                 replyHandler(true, nil)
@@ -185,7 +210,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     private func command(_ cmd: String) {
-        web.callAsyncJavaScript("window.zettel.cmd(c)", arguments: ["c": cmd], in: nil, in: .page) { _ in }
+        web.callAsyncJavaScript("window.easynotes.cmd(c)", arguments: ["c": cmd], in: nil, in: .page) { _ in }
     }
 
     private func buildMenu() {
@@ -212,11 +237,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
         let line = NSMenuItem.separator
 
-        menu("Zettel", [
-            sys("Über Zettel", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), line(),
-            sys("Zettel ausblenden", #selector(NSApplication.hide(_:)), "h"),
+        menu("EasyNotes", [
+            sys("Über EasyNotes", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), line(),
+            sys("EasyNotes ausblenden", #selector(NSApplication.hide(_:)), "h"),
             sys("Andere ausblenden", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(),
-            sys("Zettel beenden", #selector(NSApplication.terminate(_:)), "q")])
+            sys("EasyNotes beenden", #selector(NSApplication.terminate(_:)), "q")])
         menu("Ablage", [
             js("Neuer Zettel", "newZettel", "n"),
             js("Neuer Block", "newPad", "n", [.command, .shift]), line(),
