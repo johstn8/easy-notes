@@ -1,0 +1,244 @@
+import Cocoa
+import WebKit
+
+/// Ein Fenster, darin eine WebView mit der Oberfläche aus `web/`.
+/// Swift kümmert sich nur um Dateien, Menü und Fenster.
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+    private var window: NSWindow!
+    private var web: WKWebView!
+
+    private let folder: URL = {
+        if let path = ProcessInfo.processInfo.environment["ZETTEL_DATA"] { return URL(fileURLWithPath: path) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Zettel")
+    }()
+    private var notes: URL { folder.appendingPathComponent("notes") }
+    private var state: URL { folder.appendingPathComponent("state.json") }
+
+    // MARK: Start & Ende
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        try? FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
+
+        let config = WKWebViewConfiguration()
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "zettel")
+        config.writingToolsBehavior = .none   // kein Siri-Knopf über dem Text
+        web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = self
+        web.setValue(false, forKey: "drawsBackground")
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.title = "Zettel"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.tabbingMode = .disallowed
+        window.isReleasedWhenClosed = false
+        window.backgroundColor = .textBackgroundColor
+        window.minSize = NSSize(width: 420, height: 300)
+        window.delegate = self
+        hideTitlebar()
+        window.contentView = web
+        window.center()
+        window.setFrameAutosaveName("Zettel")
+
+        buildMenu()
+        watchEvents()
+        loadPage()
+        show()
+    }
+
+    /// Keine Ampel und keine unsichtbare Titelleiste, die Klicks auf die obere Leiste schluckt.
+    /// Verschoben wird das Fenster über die obere Leiste, siehe `dragWindow`.
+    private func hideTitlebar() {
+        window.standardWindowButton(.closeButton)?.superview?.superview?.isHidden = true
+    }
+    func windowDidExitFullScreen(_ n: Notification) { hideTitlebar() }
+
+    private func loadPage() {
+        let dir = Bundle.main.resourceURL!.appendingPathComponent("web")
+        web.loadFileURL(dir.appendingPathComponent("index.html"), allowingReadAccessTo: dir)
+    }
+
+    private func show() {
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(web)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { window.isMiniaturized ? window.deminiaturize(nil) : show() }
+        return true
+    }
+
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        var done = false
+        let finish = { if !done { done = true; app.reply(toApplicationShouldTerminate: true) } }
+        web.callAsyncJavaScript("await window.zettel?.flush()", in: nil, in: .page) { _ in finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: finish)
+        return .terminateLater
+    }
+
+    // MARK: Tastatur & Maus
+
+    /// Strg funktioniert genauso wie Cmd (nur für diese Buchstaben).
+    private func watchEvents() {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] e in
+            if e.type == .leftMouseDown { return self?.dragWindow(e) == true ? nil : e }
+            let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard mods.contains(.control), !mods.contains(.command), !mods.contains(.option),
+                  let key = e.charactersIgnoringModifiers, key.count == 1,
+                  (mods.contains(.shift) ? "nzvsh" : "wnbiuzycvxa").contains(key.lowercased()) else { return e }
+            var flags = e.modifierFlags
+            flags.remove(.control)
+            flags.insert(.command)
+            return NSEvent.keyEvent(with: .keyDown, location: e.locationInWindow, modifierFlags: flags,
+                                    timestamp: e.timestamp, windowNumber: e.windowNumber, context: nil,
+                                    characters: key, charactersIgnoringModifiers: key,
+                                    isARepeat: e.isARepeat, keyCode: e.keyCode) ?? e
+        }
+    }
+
+    /// Obere Leiste (38 px, ohne die Knöpfe links und rechts): ziehen verschiebt, Doppelklick zoomt.
+    private func dragWindow(_ e: NSEvent) -> Bool {
+        guard e.window === window, !window.styleMask.contains(.fullScreen) else { return false }
+        let p = web.convert(e.locationInWindow, from: nil)
+        let fromTop = web.isFlipped ? p.y : web.bounds.height - p.y
+        // die obersten 4 px gehören dem Ändern der Fenstergröße
+        guard fromTop > 4, fromTop < 38, p.x > 44, p.x < web.bounds.width - 44 else { return false }
+        if e.clickCount == 2 { window.performZoom(nil) } else { window.performDrag(with: e) }
+        return true
+    }
+
+    // MARK: Nachrichten aus der Oberfläche
+
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let m = message.body as? [String: Any], let op = m["op"] as? String
+        else { return replyHandler(nil, "Ungültige Nachricht") }
+        do {
+            switch op {
+            case "load":
+                let files = try FileManager.default.contentsOfDirectory(at: notes, includingPropertiesForKeys: nil)
+                let all = files.filter { $0.pathExtension == "json" }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+                replyHandler(["notes": all, "state": (try? String(contentsOf: state, encoding: .utf8)) ?? ""], nil)
+            case "save":
+                try write(m["json"], to: try file(m["id"]))
+                replyHandler(true, nil)
+            case "state":
+                try write(m["json"], to: state)
+                replyHandler(true, nil)
+            case "trash":
+                let f = try file(m["id"])
+                if FileManager.default.fileExists(atPath: f.path) { try FileManager.default.trashItem(at: f, resultingItemURL: nil) }
+                replyHandler(true, nil)
+            case "close":
+                window.close()
+                replyHandler(true, nil)
+            default:
+                replyHandler(nil, "Unbekannt: \(op)")
+            }
+        } catch { replyHandler(nil, error.localizedDescription) }
+    }
+
+    /// Nur echte UUIDs werden zu Dateinamen.
+    private func file(_ id: Any?) throws -> URL {
+        guard let s = id as? String, let uuid = UUID(uuidString: s) else { throw CocoaError(.fileNoSuchFile) }
+        return notes.appendingPathComponent(uuid.uuidString.lowercased() + ".json")
+    }
+
+    private func write(_ json: Any?, to url: URL) throws {
+        guard let s = json as? String else { throw CocoaError(.fileWriteUnknown) }
+        try s.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    // MARK: WebView
+
+    /// Die App zeigt nur ihre eigene Seite, nie etwas aus dem Netz.
+    func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let own = Bundle.main.resourceURL!.appendingPathComponent("web/index.html").standardizedFileURL.path
+        let url = action.request.url
+        decisionHandler(url?.isFileURL == true && url?.standardizedFileURL.path == own ? .allow : .cancel)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { loadPage() }
+
+    // MARK: Menü
+
+    @objc private func run(_ item: NSMenuItem) {
+        guard let cmd = item.representedObject as? String else { return }
+        if !window.isVisible {
+            show()
+            if cmd != "newPane" { return }   // ein leeres Feld wartet schon
+        }
+        web.callAsyncJavaScript("window.zettel.cmd(c)", arguments: ["c": cmd], in: nil, in: .page) { _ in }
+    }
+
+    private func buildMenu() {
+        let bar = NSMenu()
+        func menu(_ title: String, _ items: [NSMenuItem]) {
+            let m = NSMenu(title: title)
+            items.forEach(m.addItem)
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            top.submenu = m
+            bar.addItem(top)
+        }
+        func js(_ title: String, _ cmd: String, _ key: String, _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.representedObject = cmd
+            i.target = self
+            return i
+        }
+        func sys(_ title: String, _ sel: Selector, _ key: String, _ mods: NSEvent.ModifierFlags = .command, to target: AnyObject? = nil) -> NSMenuItem {
+            let i = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            i.keyEquivalentModifierMask = mods
+            i.target = target
+            return i
+        }
+        let line = NSMenuItem.separator
+
+        menu("Zettel", [
+            sys("Über Zettel", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""), line(),
+            sys("Zettel ausblenden", #selector(NSApplication.hide(_:)), "h"),
+            sys("Andere ausblenden", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), line(),
+            sys("Zettel beenden", #selector(NSApplication.terminate(_:)), "q")])
+        menu("Ablage", [
+            js("Neue Notiz", "newNote", "n"),
+            js("Neues Feld", "newPane", "n", [.command, .shift]), line(),
+            js("Feld schließen", "closePane", "w")])
+        menu("Bearbeiten", [
+            js("Widerrufen", "undo", "z"),
+            js("Wiederholen", "redo", "z", [.command, .shift]), line(),
+            sys("Ausschneiden", #selector(NSText.cut(_:)), "x", to: web),
+            sys("Kopieren", #selector(NSText.copy(_:)), "c", to: web),
+            sys("Einsetzen", #selector(NSText.paste(_:)), "v", to: web),
+            sys("Alles auswählen", #selector(NSText.selectAll(_:)), "a", to: web)])
+        menu("Format", [
+            js("Fett", "bold", "b"),
+            js("Kursiv", "italic", "i"),
+            js("Unterstrichen", "underline", "u"),
+            js("Durchgestrichen", "strikeThrough", "s", [.command, .shift]),
+            js("Markieren", "mark", "h", [.command, .shift]), line(),
+            js("Text", "text", "0", [.command, .option]),
+            js("To-Do-Liste", "todo", "4", [.command, .option]),
+            js("Stichpunkte", "bullet", "5", [.command, .option]),
+            js("Aufzählung", "number", "6", [.command, .option]),
+            js("Hervorhebung", "callout", "7", [.command, .option])])
+        menu("Darstellung", [
+            js("Seitenleiste ein-/ausblenden", "sidebar", "s", [.command, .option]),
+            sys("Vollbild", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
+        menu("Fenster", [
+            sys("Im Dock ablegen", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            sys("Zoomen", #selector(NSWindow.performZoom(_:)), "")])
+        NSApp.mainMenu = bar
+    }
+}
+
+let app = NSApplication.shared
+let delegate = App()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()
